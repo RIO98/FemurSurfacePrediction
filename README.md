@@ -12,12 +12,16 @@ After correspondence construction using [GBCPD](https://github.com/ohirose/bcpd)
 
 #### Training
 ```
-conda activate miccai
 python position_inr.py --batch_size ${batch_size} --n_iteration ${num_iterations} --lr ${lr} \
 --inr_model ${inr_model} --exp_name ${exp_name} --use_cosine_similarity --alpha 0. --beta 0. --data_root ${data_root} \
 --domain_name ${domain_name} --info_root ${info_root} --gamma 1. --delta 1. --grading_diff --fold ${fold}
 ```
 or run the shell script "run_train.sh" with your parameters.
+
+#### Training
+```
+python simple_position_evaluation.py
+```
 
 #### Citation
 ```
