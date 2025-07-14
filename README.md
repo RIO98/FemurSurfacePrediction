@@ -18,7 +18,7 @@ python position_inr.py --batch_size ${batch_size} --n_iteration ${num_iterations
 ```
 or run the shell script "run_train.sh" with your parameters.
 
-#### Training
+#### Evaluation
 ```
 python simple_position_evaluation.py
 ```
