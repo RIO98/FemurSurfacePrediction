@@ -69,7 +69,7 @@ def get_parser():
     # Loss settings
     parser.add_argument("--use_cosine_similarity", action="store_true", help="Whether to use cosine similarity loss")
     parser.add_argument("--alpha", type=float, default=.1, help="Alpha for the cosine similarity function")
-    parser.add_argument("--beta", type=float, default=.0, help="Beta for the Huber loss function")
+    parser.add_argument("--beta", type=float, default=.1, help="Beta for the Huber loss function")
     parser.add_argument("--gamma", type=float, default=.1, help="Gamma for the Chamfer loss function")
     parser.add_argument("--delta", type=float, default=.1, help="Delta for the MAE loss function")
 
