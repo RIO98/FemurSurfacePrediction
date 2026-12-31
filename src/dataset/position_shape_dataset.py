@@ -1,60 +1,52 @@
-import random
-
 import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from .data_utils import read_particles, ParticleData
+from .data_utils import ParticleData, read_particles
 from ..utils import multiprocess_agent
-from ..utils.ct_utils import disease_category_to_int
 
 
 def disease_collate_fn(batch):
+    """Concatenate per-patient vertex dictionaries into a single batch."""
     if len(batch) == 1:
         return batch[0]
-    batch_x = {key: [] for key in batch[0][0].keys()}  # batch[0][0].keys() == _PATIENT_DATA_KEYS
-    batch_y = []
 
-    for x, y in batch:
-        for key in batch_x.keys():
-            batch_x[key].append(x[key])
-        batch_y.append(y)
-
-    for key in batch_x.keys():
-        batch_x[key] = torch.cat(batch_x[key], dim=0)  # batch_size * n_vertex x 1
-    batch_y = torch.cat(batch_y, dim=0)  # batch_size * n_vertex x 3
-
+    keys = batch[0][0].keys()
+    batch_x = {key: torch.cat([x[key] for x, _ in batch], dim=0) for key in keys}
+    batch_y = torch.cat([y for _, y in batch], dim=0)
     return batch_x, batch_y
 
 
 class PositionShapeDataset(Dataset):
-    def __init__(self,
-                 info_lists,
-                 info_df=None,
-                 normalizer=None,
-                 augmentor=None,
-                 distributions=None,
-                 mode="train",
-                 inner_shuffle=False,
-                 n_vertex=8192,
-                 diseased2healthy=False,
-                 debug=False):
+    """Paired unaffected/affected femur point cloud dataset with clinical metadata."""
 
-        if distributions is None:
-            distributions = {}
+    def __init__(
+        self,
+        info_lists,
+        info_df=None,
+        normalizer=None,
+        augmentor=None,
+        distributions=None,
+        mode="train",
+        inner_shuffle=False,
+        n_vertex=8192,
+        diseased2healthy=False,
+        debug=False,
+    ):
         self._mode = mode
         self._normalizer = normalizer
         self._augmentor = augmentor
         self._info_df = info_df
         self._shapes = []
-        self._distributions = distributions
+        self._indices = []
+        self._distributions = {} if distributions is None else distributions
         self._inner_shuffle = inner_shuffle
         self._n_vertex = n_vertex
         self._diseased2healthy = diseased2healthy
         self._debug = debug
 
         self._info_list = [ele for sublist in info_lists for ele in sublist]
-        print(f"\nLoading {len(self._info_list)} objects from {len(info_lists)} lists")
+        print(f"Loading {len(self._info_list)} objects from {len(info_lists)} lists")
         self._load_data()
 
     @property
@@ -75,151 +67,123 @@ class PositionShapeDataset(Dataset):
 
     @staticmethod
     def _load_worker(info, df, distributions, mode, debug):
-        assert mode in ["train", "val", "test"], f"Invalid mode received! {mode}"
+        if mode not in ("train", "val", "test"):
+            raise ValueError(f"Invalid mode received: {mode}")
 
         name = info["name"]
-        particles = read_particles(info["particle_path"])  # N x 3
+        particles = read_particles(info["particle_path"])
 
-        # Z-score normalization
+        # Z-score normalize continuous clinical attributes using training statistics.
         age = (info["age"] - distributions["age"][0]) / distributions["age"][1]
         height = (info["height"] - distributions["height"][0]) / distributions["height"][1]
         weight = (info["weight"] - distributions["weight"][0]) / distributions["weight"][1]
 
-        side = info["side"]
-        kl = info["kl"]
-        crowe = info["crowe"]
         aff_state = info["aff_state"]
         disease_cat = info["disease_cat"]
-        if aff_state == 0:
-            assert disease_cat == 0, f"Input {name} should be unaffected"
-
-        # if mode == "test" and not debug:
-        #     check_name = f"{name}_affected"
-        #     kl = df.loc[check_name, "kl"]
-        #     crowe = df.loc[check_name, "crowe"]
-        #     disease_cat = df.loc[check_name, "disease_cat"]
-        #     disease_cat = disease_category_to_int(disease_cat, name)
-        #     side = 0 if side == 1 else 1
-            # assert aff_state == 0, f"Input {name} should be unaffected"
-            # aff_state = 1
-
-            # print(f"change testing data {name}")
+        if aff_state == 0 and disease_cat != 0:
+            raise AssertionError(f"Input {name} should be unaffected")
 
         shape = ParticleData(
             pid=info["pid"],
             age=age,
             sex=info["sex"],
-            side=side,
+            side=info["side"],
             height=height,
             weight=weight,
-            kl=kl,
-            crowe=crowe,
+            kl=info["kl"],
+            crowe=info["crowe"],
             disease_cat=disease_cat,
             aff_state=aff_state,
             particle=particles,
         )
-
         return shape, particles.copy()
 
     def _calculate_info_distribution(self):
-        # Normalize age, height, and weight
-        ages, heights, weights = [], [], []
-        for info in self._info_list:
-            ages.append(info["age"])
-            heights.append(info["height"])
-            weights.append(info["weight"])
-
-        age_mean, age_std = np.mean(ages), np.std(ages)
-        height_mean, height_std = np.mean(heights), np.std(heights)
-        weight_mean, weight_std = np.mean(weights), np.std(weights)
-
+        ages = [info["age"] for info in self._info_list]
+        heights = [info["height"] for info in self._info_list]
+        weights = [info["weight"] for info in self._info_list]
         self._distributions = {
-            "age": (age_mean, age_std),
-            "height": (height_mean, height_std),
-            "weight": (weight_mean, weight_std)
+            "age": (np.mean(ages), np.std(ages)),
+            "height": (np.mean(heights), np.std(heights)),
+            "weight": (np.mean(weights), np.std(weights)),
         }
 
     def _load_data(self):
-        # Normalize age, height, and weight
-        if len(self._distributions) == 0:
+        if not self._distributions:
             self._calculate_info_distribution()
 
-        args = []
-        for info in self._info_list:
-            name = info["name"]
-            tmp_df = self._info_df.loc[[f"{name}_affected", f"{name}_unaffected"]]
-            args.append([info, tmp_df, self._distributions, self._mode, self._debug])
-
+        args = [
+            [
+                info,
+                self._info_df.loc[[f"{info['name']}_affected", f"{info['name']}_unaffected"]],
+                self._distributions,
+                self._mode,
+                self._debug,
+            ]
+            for info in self._info_list
+        ]
         outputs = multiprocess_agent(self._load_worker, args, n_workers=8, show_progress=True)
-        shapes, particles = zip(*outputs)
+        shapes, particles_list = zip(*outputs)
 
-        paired_shapes = {}
-
-        # normalize the particles
         if self._normalizer is not None:
             if self._mode == "train":
-                particles = np.concatenate(particles, axis=0)
-                self._normalizer.fit(particles)
+                self._normalizer.fit(np.concatenate(particles_list, axis=0))
 
+            paired_shapes = {}
             for shape in shapes:
-                particles = np.array(shape.particle)
-                shape.particle = self._normalizer.normalize(particles)
-                if paired_shapes.get(shape.pid) is None:
-                    paired_shapes[shape.pid] = {shape.aff_state: shape}
-                else:
-                    paired_shapes[shape.pid][shape.aff_state] = shape
+                shape.particle = self._normalizer.normalize(np.asarray(shape.particle))
+                paired_shapes.setdefault(shape.pid, {})[shape.aff_state] = shape
             self._shapes = paired_shapes
             self._indices = list(paired_shapes.keys())
-            print(f"Loaded {len(self._shapes)} shapes")
+            print(f"Loaded {len(self._shapes)} paired shapes")
         else:
-            print("No normalizer is provided")
+            print("No normalizer provided")
             self._shapes = list(shapes)
 
     def __getitem__(self, index):
-        shape = self._shapes[self._indices[index]]
-        unaff_shape = shape[0]
-        aff_shape = shape[1]
+        shape_pair = self._shapes[self._indices[index]]
+        unaff_shape = shape_pair[0]
+        aff_shape = shape_pair[1]
         unaff_particles = unaff_shape.particle
         aff_particles = aff_shape.particle
         n_vertex = unaff_particles.shape[0]
-        assert self._n_vertex == n_vertex, f"Invalid number of vertices {n_vertex}"
+        if self._n_vertex != n_vertex:
+            raise AssertionError(f"Expected {self._n_vertex} vertices, got {n_vertex}")
 
         if self._inner_shuffle:
-            # Shuffle index and particles
-            indices = list(range(n_vertex))
-            random.shuffle(indices)
+            indices = np.random.permutation(n_vertex)
             unaff_particles = unaff_particles[indices]
             aff_particles = aff_particles[indices]
         else:
-            indices = list(range(n_vertex))
-
-        kl_diff = aff_shape.kl - unaff_shape.kl
-        crowe_diff = aff_shape.crowe - unaff_shape.crowe
+            indices = np.arange(n_vertex)
 
         if self._diseased2healthy:
             unaff_particles, aff_particles = aff_particles, unaff_particles
 
+        kl_diff = aff_shape.kl - unaff_shape.kl
+        crowe_diff = aff_shape.crowe - unaff_shape.crowe
+
+        # Use torch.full to avoid allocating repeated Python lists per vertex.
         x = {
-            "pid": torch.tensor([aff_shape.pid] * n_vertex, dtype=torch.long).unsqueeze(-1),
-            "age": torch.tensor([aff_shape.age] * n_vertex, dtype=torch.float32).unsqueeze(-1),
-            "sex": torch.tensor([aff_shape.sex] * n_vertex, dtype=torch.long).unsqueeze(-1),
-            "side": torch.tensor([aff_shape.side] * n_vertex, dtype=torch.long).unsqueeze(-1),
-            "height": torch.tensor([aff_shape.height] * n_vertex, dtype=torch.float32).unsqueeze(-1),
-            "weight": torch.tensor([aff_shape.weight] * n_vertex, dtype=torch.float32).unsqueeze(-1),
-            "aff_state": torch.tensor([aff_shape.aff_state] * n_vertex, dtype=torch.long).unsqueeze(-1),
-            "kl": torch.tensor([aff_shape.kl] * n_vertex, dtype=torch.long).unsqueeze(-1),
-            "kl_diff": torch.tensor([kl_diff] * n_vertex, dtype=torch.long).unsqueeze(-1),
-            "crowe": torch.tensor([aff_shape.crowe] * n_vertex, dtype=torch.long).unsqueeze(-1),
-            "crowe_diff": torch.tensor([crowe_diff] * n_vertex, dtype=torch.long).unsqueeze(-1),
-            "disease_cat": torch.tensor([aff_shape.disease_cat] * n_vertex, dtype=torch.long).unsqueeze(-1),
-            "coords": torch.tensor(unaff_particles, dtype=torch.float32),
-            "vertex_id": torch.tensor(indices, dtype=torch.long).unsqueeze(-1),
-        }  # n x 1
+            "pid": torch.full((n_vertex, 1), aff_shape.pid, dtype=torch.long),
+            "age": torch.full((n_vertex, 1), aff_shape.age, dtype=torch.float32),
+            "sex": torch.full((n_vertex, 1), aff_shape.sex, dtype=torch.long),
+            "side": torch.full((n_vertex, 1), aff_shape.side, dtype=torch.long),
+            "height": torch.full((n_vertex, 1), aff_shape.height, dtype=torch.float32),
+            "weight": torch.full((n_vertex, 1), aff_shape.weight, dtype=torch.float32),
+            "aff_state": torch.full((n_vertex, 1), aff_shape.aff_state, dtype=torch.long),
+            "kl": torch.full((n_vertex, 1), aff_shape.kl, dtype=torch.long),
+            "kl_diff": torch.full((n_vertex, 1), kl_diff, dtype=torch.long),
+            "crowe": torch.full((n_vertex, 1), aff_shape.crowe, dtype=torch.long),
+            "crowe_diff": torch.full((n_vertex, 1), crowe_diff, dtype=torch.long),
+            "disease_cat": torch.full((n_vertex, 1), aff_shape.disease_cat, dtype=torch.long),
+            "coords": torch.as_tensor(unaff_particles, dtype=torch.float32),
+            "vertex_id": torch.from_numpy(indices).long().unsqueeze(-1),
+        }
 
         if self._mode == "test":
             return x
-
-        return x, torch.tensor(aff_particles, dtype=torch.float32)
+        return x, torch.as_tensor(aff_particles, dtype=torch.float32)
 
     def __len__(self):
         return len(self._shapes)
