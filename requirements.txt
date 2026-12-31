@@ -1,0 +1,15 @@
+# Install PyTorch matching your CUDA version first: https://pytorch.org/get-started/locally/
+torch>=1.13
+numpy
+pandas
+openpyxl
+scipy
+scikit-image
+scikit-learn
+POT
+vtk
+connected-components-3d
+natsort
+pylibdeflate
+tensorboardX
+tqdm

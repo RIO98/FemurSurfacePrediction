@@ -1,11 +1,25 @@
 # FemurSurfacePrediction
 [![paper](https://img.shields.io/badge/PDF-Available-red?logo=adobeacrobatreader&logoColor=white)](https://papers.miccai.org/miccai-2024/paper/4076_paper.pdf)
+[![Springer](https://img.shields.io/badge/Springer-LNCS%2015003-blue)](https://link.springer.com/chapter/10.1007/978-3-031-72384-1_35)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 This is the implementation of MICCAI 2024 paper "Prediction of Disease-Related Femur Shape Changes Using Geometric Encoding and Clinical Context on a Hip Disease CT Database."
 
 <p align="center">
   <img src="src/img/fig1.jpg" alt="Workflow">
 </p>
+
+### Installation
+1. Install PyTorch matching your CUDA version from [pytorch.org](https://pytorch.org/get-started/locally/).
+2. Install Python dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+3. Build the CUDA extensions (`Chamfer3D` and `emd`):
+   ```bash
+   cd src/losses/Chamfer3D && python setup.py install && cd ../../..
+   cd src/losses/emd && python setup.py install && cd ../../..
+   ```
 
 ### Dataset
 After correspondence construction using [GBCPD](https://github.com/ohirose/bcpd), create a tabular file with the following format as in `src/data/template_data.csv`.
@@ -19,8 +33,11 @@ python position_inr.py --batch_size ${batch_size} --n_iteration ${num_iterations
 or run the shell script "run_train.sh" with your parameters.
 
 #### Evaluation
-```
-python simple_position_evaluation.py
+```bash
+python simple_position_evaluation.py \
+  --pred_root /path/to/predictions \
+  --gt_affected_root /path/to/data/affected \
+  --gt_unaffected_root /path/to/data/unaffected
 ```
 
 #### Citation
@@ -33,6 +50,6 @@ python simple_position_evaluation.py
         publisher = {Springer Nature Switzerland},
         volume = {LNCS 15003},
         month = {October},
-        page = {368 -- 378}
+        pages = {368--378}
 }
 ```

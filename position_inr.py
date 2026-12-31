@@ -28,12 +28,9 @@ def move_to_device(inputs, device):
     return {key: value.to(device) for key, value in inputs.items()}
 
 
-def get_os_prefix():
-    return "D:" if os.name == 'nt' else "/Your/NAS/Path/to/Directory/"
-
 
 def get_parser():
-    parser = argparse.ArgumentParser(description="Training script for PointNet Autoencoder")
+    parser = argparse.ArgumentParser(description="Training script for diseased femur surface shape prediction (INR)")
 
     # Basic training settings
     parser.add_argument("--n_iteration", type=int, default=31000, help="Number of training iterations")
