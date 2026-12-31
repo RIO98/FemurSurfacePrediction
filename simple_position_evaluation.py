@@ -1,3 +1,4 @@
+import argparse
 import os
 from glob import glob
 
@@ -319,13 +320,20 @@ def simple_evaluation(args):
 
 
 def main():
-    pred_root = r"/Your/Path/to/Predictions"
-    gt_affected_root = r"/Your/Path/to/Data/affected"
-    gt_unaffected_root = r"/Your/Path/to/Data/affected/unaffected"
+    parser = argparse.ArgumentParser(description="Evaluate predicted femur surface meshes against ground truth")
+    parser.add_argument("--pred_root", type=str, required=True, help="Directory containing predicted '*femur_predicted.vtk' files")
+    parser.add_argument("--gt_affected_root", type=str, required=True, help="Directory containing affected ground-truth femur meshes")
+    parser.add_argument("--gt_unaffected_root", type=str, required=True, help="Directory containing unaffected baseline femur meshes")
+    parser.add_argument("--save_dir", type=str, default=None, help="Output directory for evaluation Excel sheets; defaults to sibling 'evaluation' directory")
+    args = parser.parse_args()
+
+    pred_root = args.pred_root
+    gt_affected_root = args.gt_affected_root
+    gt_unaffected_root = args.gt_unaffected_root
 
     pred_paths = glob(os.path.join(pred_root, '*femur_predicted.vtk'))
 
-    save_dir = pred_root.replace(os.path.basename(pred_root), "evaluation")
+    save_dir = args.save_dir or os.path.join(os.path.dirname(os.path.normpath(pred_root)), "evaluation")
     os.makedirs(save_dir, exist_ok=True)
     eval_df = pd.DataFrame()
     input_output_df = pd.DataFrame()
